@@ -8,7 +8,7 @@ import random
 import logging
 import collections
 import numpy as np
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, fields
 from typing import Optional, Dict, Tuple
 
 
@@ -69,8 +69,23 @@ class HumanProfile:
 
     @classmethod
     def from_dict(cls, data: dict) -> "HumanProfile":
-        """Crée un profil à partir d'un dictionnaire."""
-        return cls(**data)
+        """
+        Crée un profil à partir d'un dictionnaire.
+
+        Les clés inconnues et les valeurs inutilisables sont ignorées.
+        """
+        values = {}
+        for field in fields(cls):
+            value = data.get(field.name)
+            if field.name == 'name':
+                if isinstance(value, str):
+                    values['name'] = value
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                values[field.name] = max(0.0, min(2.0, float(value)))
+
+        profile = cls(**values)
+        profile.reaction_speed = max(0.3, profile.reaction_speed)
+        return profile
 
 
 class HumanLikeRandomizer:

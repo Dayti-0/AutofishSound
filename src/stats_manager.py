@@ -3,13 +3,11 @@ Module de gestion des statistiques.
 Gère le suivi et la persistance des statistiques de pêche.
 """
 
-import os
-import json
 import logging
 from datetime import datetime
 from typing import Dict, Any, Optional
 
-from .config_manager import get_stats_file_path
+from .config_manager import get_stats_file_path, read_json, write_json
 
 
 class StatsManager:
@@ -57,20 +55,18 @@ class StatsManager:
         Returns:
             Dictionnaire des statistiques.
         """
-        if os.path.exists(self.stats_file):
-            try:
-                with open(self.stats_file, 'r', encoding='utf-8') as f:
-                    stats = json.load(f)
-                    # S'assurer que toutes les clés existent
-                    default = self._default_stats()
-                    for key, value in default.items():
-                        if key not in stats:
-                            stats[key] = value
-                    return stats
-            except (json.JSONDecodeError, IOError) as e:
-                logging.error(f"Erreur lors du chargement des stats: {e}")
-                return self._default_stats()
-        return self._default_stats()
+        stats = self._default_stats()
+        numbers = (int, float)
+        for key, value in (read_json(self.stats_file) or {}).items():
+            # Une valeur d'un autre type que prévu bloquerait les calculs
+            default = stats.get(key, value)
+            expected = numbers if isinstance(default, numbers) else type(default)
+            if isinstance(value, expected):
+                stats[key] = value
+
+        if len(stats['hourly_distribution']) != 24:
+            stats['hourly_distribution'] = [0] * 24
+        return stats
 
     def save_stats(self) -> bool:
         """
@@ -79,13 +75,7 @@ class StatsManager:
         Returns:
             True si la sauvegarde a réussi, False sinon.
         """
-        try:
-            with open(self.stats_file, 'w', encoding='utf-8') as f:
-                json.dump(self.stats, f, indent=2, ensure_ascii=False)
-            return True
-        except IOError as e:
-            logging.error(f"Erreur lors de la sauvegarde des stats: {e}")
-            return False
+        return write_json(self.stats_file, self.stats, indent=2)
 
     def record_click(
         self,

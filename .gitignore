@@ -1,0 +1,12 @@
+# Donnees personnelles creees par l'application
+src/config.json
+src/stats.json
+*.json.tmp
+*.json.invalide
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.venv/

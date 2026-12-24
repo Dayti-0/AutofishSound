@@ -297,8 +297,8 @@ class HumanLikeRandomizer:
             else:
                 delay = random.uniform(min_delay, max_delay)
 
-        # Appliquer les modificateurs
-        delay *= self.profile.reaction_speed
+        # Appliquer les modificateurs (vitesse 1.5 = rapide = délai plus court)
+        delay /= self.profile.reaction_speed
         delay *= self.get_fatigue_factor()
         delay *= self.get_concentration_wave()
         delay += self.get_micro_variations()

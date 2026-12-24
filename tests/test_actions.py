@@ -81,6 +81,33 @@ def test_fenetre_absente(handler, windows):
     assert handler.state.click_counter == 0
 
 
+# === Pause automatique ===
+
+def test_pause_apres_trop_de_relances(handler, windows):
+    arrets = []
+    handler.on_auto_stop = lambda: arrets.append(1)
+    handler.state.max_recasts = 3
+    for _ in range(2):
+        handler.perform_single_right_click()
+    handler.perform_double_right_click()  # Un poisson remet le compte a zero
+    for _ in range(5):
+        handler.perform_single_right_click()
+
+    assert handler.state.is_paused
+    assert arrets == [1]
+    assert windows.clicks == 2 + 2 + 3
+
+    handler.state.toggle_pause()
+    handler.perform_single_right_click()
+    assert not handler.state.is_paused
+
+
+def test_pause_automatique_desactivee_par_defaut(handler):
+    for _ in range(60):
+        handler.perform_single_right_click()
+    assert not handler.state.is_paused
+
+
 # === Pause temporaire ===
 
 def test_pause_temporaire_respecte_sa_duree(monkeypatch):

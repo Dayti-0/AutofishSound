@@ -78,6 +78,8 @@ class UIBuilder:
         self.profile_label = None
         self.calibration_button = None
         self.boost_button = None
+        self.max_recasts_scale = None
+        self.max_recasts_label = None
 
     def build(self):
         """Construit l'interface complete."""
@@ -337,6 +339,8 @@ class UIBuilder:
         color_combo.pack(side=tk.LEFT, padx=5)
         color_combo.bind('<<ComboboxSelected>>', lambda e: self._sync_display_options())
 
+        self._create_auto_stop_section(options_tab)
+
         action_frame = tk.Frame(options_tab, bg='#f0f0f0')
         action_frame.pack(fill=tk.X, padx=5, pady=10)
 
@@ -353,6 +357,34 @@ class UIBuilder:
             command=self.callbacks['reset_counter'], bg='#607D8B', fg='white',
             width=15, height=2, font=('Arial', 9)
         ).pack(side=tk.LEFT, padx=10)
+
+    def _create_auto_stop_section(self, parent: tk.Frame):
+        """Cree le reglage de la pause automatique."""
+        stop_frame = tk.LabelFrame(
+            parent, text="Pause automatique",
+            font=('Arial', 9, 'bold'), bg='#f0f0f0', padx=5, pady=5
+        )
+        stop_frame.pack(fill=tk.X, padx=5, pady=5)
+
+        tk.Label(
+            stop_frame, text="Apres trop de relances sans poisson:",
+            font=('Arial', 9), bg='#f0f0f0'
+        ).pack(side=tk.LEFT)
+
+        self.max_recasts_label = tk.Label(
+            stop_frame, font=('Arial', 9, 'bold'), bg='#f0f0f0', width=11, anchor='w'
+        )
+        self.max_recasts_label.pack(side=tk.RIGHT)
+        self.update_max_recasts_display(self.state.max_recasts)
+
+        self.max_recasts_scale = tk.Scale(
+            stop_frame, from_=0, to=50, resolution=1,
+            orient=tk.HORIZONTAL, length=120,
+            command=self.callbacks['update_max_recasts'],
+            bg='#f0f0f0', highlightbackground='#f0f0f0', showvalue=False
+        )
+        self.max_recasts_scale.set(self.state.max_recasts)
+        self.max_recasts_scale.pack(side=tk.LEFT, padx=3)
 
     def _create_info_bar(self):
         """Cree la barre d'information en bas."""
@@ -439,6 +471,10 @@ class UIBuilder:
     def update_inactivity_display(self, value: int):
         """Met a jour l'affichage de l'inactivite."""
         self.inactivity_label.config(text=f"{value}s (+/-2s)")
+
+    def update_max_recasts_display(self, value: int):
+        """Met a jour l'affichage de la pause automatique."""
+        self.max_recasts_label.config(text=f"{value} relances" if value else "jamais")
 
     def update_boost_button(self, is_boost: bool):
         """Met a jour le bouton boost."""

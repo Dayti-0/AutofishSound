@@ -91,3 +91,25 @@ def test_statistiques_abimees(tmp_path):
     stats.record_click(0.5, 'steady')
     assert stats.stats['total_clicks'] == 1
     assert stats.stats['total_fish'] == 4
+
+
+def test_session_enregistree_avec_son_record(tmp_path):
+    path = str(tmp_path / 'stats.json')
+    stats = StatsManager(path)
+    stats.end_session()
+    assert stats.stats['sessions'] == []
+
+    for _ in range(3):
+        stats.record_click(0.5, 'steady')
+    stats.record_click(0.5, 'inactivity', False)
+    stats.session_start -= 1800
+    assert stats.get_fish_per_hour() == 6
+    stats.end_session()
+
+    saved = StatsManager(path)
+    session = saved.stats['sessions'][0]
+    assert (session['fish'], session['clicks'], session['duration']) == (3, 4, 1800)
+    assert saved.stats['total_runtime'] == 1800
+    saved.record_click(0.5, 'steady')
+    assert saved.get_session_stats()['session_fish'] == 1
+    assert saved.get_session_stats()['best_session'] == 3

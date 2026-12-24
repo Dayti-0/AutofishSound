@@ -35,7 +35,8 @@ class ClickHandler:
         state: 'AppState',
         randomizer: HumanLikeRandomizer,
         stats_manager: 'StatsManager',
-        on_click_callback: Optional[Callable] = None
+        on_click_callback: Optional[Callable] = None,
+        on_auto_stop: Optional[Callable] = None
     ):
         """
         Initialise le gestionnaire de clics.
@@ -45,11 +46,13 @@ class ClickHandler:
             randomizer: Randomizer pour comportement humain
             stats_manager: Gestionnaire de statistiques
             on_click_callback: Callback appele apres chaque clic
+            on_auto_stop: Callback appele quand trop de relances ont mis en pause
         """
         self.state = state
         self.randomizer = randomizer
         self.stats_manager = stats_manager
         self.on_click_callback = on_click_callback
+        self.on_auto_stop = on_auto_stop
         self._action_lock = threading.Lock()
 
     def _get_window_handle(self) -> Optional[int]:
@@ -161,6 +164,7 @@ class ClickHandler:
 
         # Mettre a jour les timestamps
         self.state.update_activity()
+        self.state.recasts_in_a_row = 0
 
         if increment_counter:
             self._record_click(delay1, self.state.current_pattern, True)
@@ -187,6 +191,11 @@ class ClickHandler:
             self._record_click(delay, "inactivity", False)
 
         logging.info(f"Clic unique a ({x},{y})")
+
+        if self.state.note_recast():
+            logging.warning(f"Pause: {self.state.recasts_in_a_row} relances sans poisson")
+            if self.on_auto_stop:
+                self.on_auto_stop()
 
     def _test_click(self, hwnd: int):
         """Envoie un clic droit tout de suite."""

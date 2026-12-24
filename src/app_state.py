@@ -80,6 +80,10 @@ class AppState:
             current_delay=random.uniform(inactivity_base - 2, inactivity_base + 2)
         )
 
+        # Pause automatique apres trop de relances sans poisson (canne cassee...)
+        self.max_recasts: int = self.config.get("max_recasts", 0)
+        self.recasts_in_a_row: int = 0
+
         # Options d'affichage
         self.display = DisplayOptions(
             show_delay=self.config.get("show_delay", True),
@@ -116,6 +120,25 @@ class AppState:
         self.selected_app: str = self.config.get("selected_app", "")
         self.app_pid: Optional[int] = None
         self.is_app_in_foreground: bool = False
+
+    def toggle_pause(self):
+        """Bascule la pause et repart sur un nouveau compte de relances."""
+        self.is_paused = not self.is_paused
+        self.recasts_in_a_row = 0
+        self.reset_inactivity()
+
+    def note_recast(self) -> bool:
+        """
+        Compte une relance sans poisson.
+
+        Returns:
+            True si la limite est atteinte et que la peche vient d'etre mise en pause.
+        """
+        self.recasts_in_a_row += 1
+        if not self.max_recasts or self.recasts_in_a_row < self.max_recasts:
+            return False
+        self.is_paused = True
+        return True
 
     def start_temp_pause(self, seconds: float):
         """Demarre une pause temporaire."""
@@ -217,4 +240,5 @@ class AppState:
             "show_rate": self.display.show_rate,
             "text_color": self.display.text_color,
             "is_boost_mode": self.is_boost_mode,
+            "max_recasts": self.max_recasts,
         }

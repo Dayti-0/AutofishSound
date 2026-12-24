@@ -100,7 +100,8 @@ class AutoFishApp(tk.Tk):
             state=self.state,
             randomizer=self.randomizer,
             stats_manager=self.stats_manager,
-            on_click_callback=self._on_click_performed
+            on_click_callback=self._on_click_performed,
+            on_auto_stop=self._on_auto_stop
         )
 
         # Gestionnaire d'overlay
@@ -159,6 +160,7 @@ class AutoFishApp(tk.Tk):
             'update_threshold': self._on_threshold_change,
             'update_delays': self._on_delays_change,
             'update_inactivity': self._on_inactivity_change,
+            'update_max_recasts': self._on_max_recasts_change,
             'start_calibration': self.start_auto_calibration,
             'generate_profile': self.generate_new_profile,
             'set_preset': self.set_preset_profile,
@@ -208,6 +210,15 @@ class AutoFishApp(tk.Tk):
         self.overlay.update_delay_text(display_line)
         self._schedule_save()
 
+    def _on_auto_stop(self):
+        """Callback de la pause automatique (thread des clics)."""
+        self.dispatcher.post(self._show_auto_stop, self.state.recasts_in_a_row)
+
+    def _show_auto_stop(self, recasts: int):
+        """Dit pourquoi la peche s'est arretee."""
+        self.overlay.update_delay_text(f"Pause: {recasts} relances sans poisson")
+        self._on_state_changed()
+
     def _on_volume_update(self, level: float):
         """Callback pour mise a jour du volume (thread du moniteur)."""
         self._pending_levels.append(level)
@@ -238,6 +249,12 @@ class AutoFishApp(tk.Tk):
         self.state.inactivity.base_delay = base
         self.state.inactivity.current_delay = random.uniform(base - 2, base + 2)
         self.ui.update_inactivity_display(base)
+        self._schedule_save()
+
+    def _on_max_recasts_change(self, value):
+        """Callback pour changement de la pause automatique."""
+        self.state.max_recasts = int(float(value))
+        self.ui.update_max_recasts_display(self.state.max_recasts)
         self._schedule_save()
 
     def _on_display_change(self):
@@ -286,8 +303,7 @@ class AutoFishApp(tk.Tk):
 
     def toggle_pause(self):
         """Bascule l'etat de pause."""
-        self.state.is_paused = not self.state.is_paused
-        self.state.reset_inactivity()
+        self.state.toggle_pause()
         self.dispatcher.post(self._on_state_changed)
         logging.info(f"Etat: {'En pause' if self.state.is_paused else 'Actif'}")
 
@@ -498,19 +514,19 @@ class AutoFishApp(tk.Tk):
         runtime = time.time() - self.state.start_time
         hours = int(runtime // 3600)
         minutes = int((runtime % 3600) // 60)
-
-        cpm = self.state.get_clicks_per_minute()
-        session_stats = self.stats_manager.get_session_stats()
+        stats = self.stats_manager.get_session_stats()
+        today = self.stats_manager.get_daily_summary()
 
         text = f"""Poissons peches: {self.state.click_counter}
-Temps session: {hours}h{minutes:02d}
-Taux actuel: {cpm} /min
-Taux succes: {session_stats['success_rate']:.1f}%
+Session: {stats['session_fish']} en {hours}h{minutes:02d} ({stats['fish_per_hour']} /h)
+Aujourd'hui: {today['fish']} | Record d'une session: {stats['best_session']}
+Taux actuel: {self.state.get_clicks_per_minute()} /min
+Taux succes: {stats['success_rate']:.1f}%
 
-Meilleure heure: {session_stats['best_hour']}
-Pattern favori: {session_stats['most_used_pattern']}
-Reaction moy: {session_stats['avg_reaction']:.3f}s
-Total historique: {session_stats['clicks']} clics"""
+Meilleure heure: {stats['best_hour']}
+Pattern favori: {stats['most_used_pattern']}
+Reaction moy: {stats['avg_reaction']:.3f}s
+Total historique: {stats['clicks']} clics"""
 
         self.ui.update_stats(text)
         self.after(STATS_REFRESH_MS, self._update_stats_display)
@@ -541,6 +557,7 @@ Total historique: {session_stats['clicks']} clics"""
         """Gestion de la fermeture de l'application."""
         self.save_current_config()
         self.state.is_running = False
+        self.stats_manager.end_session()
 
         self.keyboard_handler.stop()
         self.dispatcher.stop()

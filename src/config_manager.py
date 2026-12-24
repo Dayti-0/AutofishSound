@@ -32,6 +32,7 @@ DEFAULT_CONFIG = {
     "show_rate": True,
     "text_color": "Vert clair",
     "is_boost_mode": False,
+    "max_recasts": 0,  # Relances sans poisson avant la pause automatique (0 = jamais)
     "human_profile": None
 }
 
@@ -42,6 +43,7 @@ CONFIG_LIMITS = {
     "max_delay": (0.0, 10.0),
     "post_action_delay": (0.0, 10.0),
     "inactivity_base": (3, 30),
+    "max_recasts": (0, 50),
     "click_counter": (0, None),
 }
 

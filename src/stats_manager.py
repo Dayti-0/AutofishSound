@@ -3,6 +3,7 @@ Module de gestion des statistiques.
 Gère le suivi et la persistance des statistiques de pêche.
 """
 
+import time
 import logging
 from datetime import datetime
 from typing import Dict, Any, Optional
@@ -27,6 +28,11 @@ class StatsManager:
         """
         self.stats_file = stats_file or get_stats_file_path()
         self.stats = self._load_stats()
+
+        # Session en cours
+        self.session_start = time.time()
+        self.session_clicks = 0
+        self.session_fish = 0
 
     def _default_stats(self) -> Dict[str, Any]:
         """
@@ -92,9 +98,12 @@ class StatsManager:
             success: True si le clic a été réussi.
         """
         self.stats['total_clicks'] += 1
+        self.session_clicks += 1
 
         if success:
             self.stats['total_fish'] += 1
+            self.session_fish += 1
+            self.stats['best_session'] = max(self.stats['best_session'], self.session_fish)
 
         # Mise à jour de la moyenne de temps de réaction
         current_avg = self.stats.get('average_reaction_time', 0)
@@ -147,9 +156,41 @@ class StatsManager:
             'fish': self.stats['total_fish'],
             'success_rate': success_rate,
             'avg_reaction': self.stats['average_reaction_time'],
+            'session_fish': self.session_fish,
+            'fish_per_hour': self.get_fish_per_hour(),
+            'best_session': self.stats['best_session'],
             'best_hour': self.get_best_hour(),
             'most_used_pattern': self.get_most_used_pattern()
         }
+
+    def get_fish_per_hour(self) -> int:
+        """
+        Calcule le rythme de la session en cours.
+
+        Returns:
+            Poissons par heure (0 pendant la première minute, trop tôt pour juger).
+        """
+        elapsed = time.time() - self.session_start
+        return round(self.session_fish * 3600 / elapsed) if elapsed >= 60 else 0
+
+    def end_session(self) -> None:
+        """Enregistre la session en cours dans l'historique (rien si aucun clic)."""
+        if not self.session_clicks:
+            return
+
+        duration = round(time.time() - self.session_start)
+        self.stats['sessions'].append({
+            'date': datetime.fromtimestamp(self.session_start).strftime('%Y-%m-%d %H:%M'),
+            'duration': duration,
+            'clicks': self.session_clicks,
+            'fish': self.session_fish
+        })
+        self.add_runtime(duration)
+        self.save_stats()
+
+        self.session_start = time.time()
+        self.session_clicks = 0
+        self.session_fish = 0
 
     def get_best_hour(self) -> str:
         """

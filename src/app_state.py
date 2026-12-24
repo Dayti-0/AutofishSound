@@ -5,8 +5,7 @@ AutoFish Minecraft - Gestion de l'etat de l'application.
 import time
 import random
 import collections
-import tkinter as tk
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional, Deque
 
 from .config_manager import load_config
@@ -62,6 +61,7 @@ class AppState:
         self.is_chat_open: bool = False
 
         # Pause temporaire
+        self.temp_pause_duration: float = 0.0
         self.temp_pause_remaining: float = 0.0
         self.temp_pause_start: float = 0.0
 
@@ -103,7 +103,7 @@ class AppState:
 
         # Compteurs
         self.click_counter: int = self.config.get("click_counter", 0)
-        self.click_timestamps: Deque[float] = collections.deque()
+        self.click_timestamps: Deque[float] = collections.deque(maxlen=200)
 
         # Taux lisse
         self.last_rate: float = 0.0
@@ -116,6 +116,27 @@ class AppState:
         self.selected_app: str = self.config.get("selected_app", "")
         self.app_pid: Optional[int] = None
         self.is_app_in_foreground: bool = False
+
+    def start_temp_pause(self, seconds: float):
+        """Demarre une pause temporaire."""
+        # Le debut et la duree d'abord: le moniteur lit ces valeurs dans son thread
+        self.temp_pause_start = time.time()
+        self.temp_pause_duration = seconds
+        self.temp_pause_remaining = seconds
+
+    def update_temp_pause(self) -> bool:
+        """
+        Met a jour le temps restant de la pause temporaire.
+
+        Returns:
+            True si la pause vient de se terminer.
+        """
+        if self.temp_pause_remaining <= 0:
+            return False
+
+        elapsed = time.time() - self.temp_pause_start
+        self.temp_pause_remaining = max(0.0, self.temp_pause_duration - elapsed)
+        return self.temp_pause_remaining == 0
 
     def reset_inactivity(self):
         """Reinitialise les compteurs d'inactivite."""
@@ -134,19 +155,34 @@ class AppState:
 
     def is_action_allowed(self) -> bool:
         """Verifie si les actions automatiques sont autorisees."""
-        return (
-            not self.is_completely_disabled and
-            not self.is_paused and
-            self.temp_pause_remaining == 0 and
-            not self.is_inventory_open and
-            not self.is_chat_open
-        )
+        return self.get_status() == 'active'
+
+    def get_status(self) -> str:
+        """
+        Donne l'etat a afficher.
+
+        Returns:
+            Un de 'active', 'paused', 'temp_pause', 'auto_pause', 'disabled'.
+        """
+        if self.is_completely_disabled:
+            return 'disabled'
+        if self.temp_pause_remaining > 0:
+            return 'temp_pause'
+        if self.is_paused:
+            return 'paused'
+        if self.is_inventory_open or self.is_chat_open:
+            return 'auto_pause'
+        return 'active'
+
+    def get_clicks_per_minute(self) -> int:
+        """Compte les poissons de la derniere minute."""
+        limit = time.time() - 60
+        # Copie: un autre thread peut ajouter un clic pendant le parcours
+        return sum(1 for t in list(self.click_timestamps) if t > limit)
 
     def get_display_rate(self) -> int:
         """Calcule le taux d'affichage lisse."""
-        current_time = time.time()
-        recent_clicks = [t for t in self.click_timestamps if current_time - t < 60]
-        rate = len(recent_clicks)
+        rate = self.get_clicks_per_minute()
         self.last_rate = self.smoothing_alpha * rate + (1 - self.smoothing_alpha) * self.last_rate
         return int(self.last_rate)
 

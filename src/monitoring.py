@@ -8,12 +8,24 @@ import logging
 import threading
 from typing import Callable, TYPE_CHECKING
 
-from .audio_processing import get_app_volume, volume_to_db, db_to_normalized_scale
-from .window_management import is_application_in_foreground
+from .audio_processing import (
+    AppVolumeMeter,
+    init_audio_thread,
+    volume_to_db,
+    db_to_normalized_scale
+)
+from .window_management import (
+    get_process_id_by_name,
+    is_application_in_foreground,
+    is_process_running
+)
 
 if TYPE_CHECKING:
     from .app_state import AppState
     from .calibration import AutoCalibrator
+
+# Temps entre deux verifications que l'application tourne toujours
+TARGET_CHECK_SECONDS = 3.0
 
 
 class VolumeMonitor:
@@ -43,6 +55,8 @@ class VolumeMonitor:
         self.calibrator = calibrator
         self.on_trigger = on_trigger
         self.on_volume_update = on_volume_update
+        self._meter = AppVolumeMeter()
+        self._next_target_check = 0.0
         self._thread = None
 
     def start(self):
@@ -52,43 +66,47 @@ class VolumeMonitor:
 
     def _monitor_loop(self):
         """Boucle principale de monitoring du volume."""
+        init_audio_thread()
+        last_error = None
+
         while self.state.is_running:
             try:
+                self._update_target()
                 self._update_foreground_status()
-
-                if not self.state.is_action_allowed():
-                    time.sleep(0.05)
-                    continue
-
-                if not self.state.selected_app or not self.state.app_pid:
-                    time.sleep(0.05)
-                    continue
-
-                volume = get_app_volume(self.state.selected_app)
-                if volume is None:
-                    time.sleep(0.05)
-                    continue
-
-                normalized = self._process_volume(volume)
-                self.state.current_volume_level = normalized
-                self.on_volume_update(normalized)
-
-                # Mode calibration
-                if self.calibrator.is_calibrating:
-                    self._handle_calibration(normalized)
-                    continue
-
-                # Mise a jour historique et baseline
-                self._update_baseline(normalized)
-
-                # Detection de declenchement
-                self._check_trigger(normalized)
-
+                self._check_volume()
+                last_error = None
                 time.sleep(0.05)
 
             except Exception as e:
-                logging.error(f"Erreur monitoring volume: {e}")
+                # Une panne qui dure (sortie audio debranchee) n'est ecrite qu'une fois
+                if str(e) != last_error:
+                    last_error = str(e)
+                    logging.error(f"Erreur monitoring volume: {e}")
                 time.sleep(1)
+
+    def _update_target(self):
+        """Retrouve l'application quand elle est lancee ou relancee."""
+        now = time.monotonic()
+        if not self.state.selected_app or now < self._next_target_check:
+            return
+        self._next_target_check = now + TARGET_CHECK_SECONDS
+
+        app_name = self.state.selected_app
+        if is_process_running(self.state.app_pid, app_name):
+            return
+
+        pid = get_process_id_by_name(app_name)
+        if pid != self.state.app_pid:
+            logging.info(
+                f"Application {app_name} retrouvee (PID: {pid})" if pid
+                else f"Application {app_name} fermee"
+            )
+            self.state.app_pid = pid
+            # Jeu relance: plus d'inventaire ni de chat ouvert
+            self.state.is_app_in_foreground = False
+            self.state.is_inventory_open = False
+            self.state.is_chat_open = False
+            self.state.reset_inactivity()
 
     def _update_foreground_status(self):
         """Met a jour le statut de focus de la fenetre."""
@@ -96,6 +114,36 @@ class VolumeMonitor:
             self.state.is_app_in_foreground = is_application_in_foreground(
                 self.state.app_pid
             )
+
+    def _check_volume(self):
+        """Lit le volume, puis cherche un poisson si les actions sont autorisees."""
+        is_calibrating = self.calibrator.is_calibrating
+        if self.state.is_completely_disabled and not is_calibrating:
+            return
+        if not self.state.selected_app or not self.state.app_pid:
+            return
+
+        volume = self._meter.read(self.state.selected_app)
+        if volume is None:
+            return
+
+        normalized = self._process_volume(volume)
+        self.state.current_volume_level = normalized
+        self.on_volume_update(normalized)
+
+        # Mode calibration (possible aussi pendant une pause)
+        if is_calibrating:
+            self._handle_calibration(normalized)
+            return
+
+        # Mise a jour historique et baseline
+        self._update_baseline(normalized)
+
+        # Detection de declenchement
+        if self.state.is_action_allowed():
+            self._check_trigger(normalized)
+        else:
+            self.state.trigger_count = 0
 
     def _process_volume(self, volume: float) -> float:
         """Convertit le volume en echelle normalisee."""
@@ -109,7 +157,6 @@ class VolumeMonitor:
             normalized > 5.0
         )
         self.calibrator.add_sample(normalized, is_peak)
-        time.sleep(0.05)
 
     def _update_baseline(self, normalized: float):
         """Met a jour l'historique et la baseline du volume."""
@@ -204,6 +251,7 @@ class InactivityMonitor:
     def _should_check_inactivity(self) -> bool:
         """Verifie si l'inactivite doit etre surveillee."""
         return (
+            bool(self.state.app_pid) and
             self.state.is_action_allowed() and
             not self.calibrator.is_calibrating
         )
@@ -242,11 +290,9 @@ class TempPauseMonitor:
     def _monitor_loop(self):
         """Boucle de gestion de la pause temporaire."""
         while self.state.is_running:
-            if self.state.temp_pause_remaining > 0:
-                elapsed = time.time() - self.state.temp_pause_start
-                self.state.temp_pause_remaining = max(0, 15 - elapsed)
-
-                if self.state.temp_pause_remaining == 0:
-                    self.on_pause_end()
+            if self.state.update_temp_pause():
+                # Sans cela, le temps de la pause compterait comme de l'inactivite
+                self.state.reset_inactivity()
+                self.on_pause_end()
 
             time.sleep(0.5)

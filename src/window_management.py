@@ -4,15 +4,20 @@ Gère l'interaction avec les fenêtres des applications via l'API Windows.
 """
 
 import logging
+from typing import Optional
+
 import psutil
 import win32gui
 import win32con
 import win32process
 
 
-def get_process_id_by_name(process_name: str) -> int:
+def get_process_id_by_name(process_name: str) -> Optional[int]:
     """
     Récupère le PID d'un processus à partir de son nom.
+
+    Si plusieurs processus portent ce nom (le lanceur et le jeu par exemple),
+    celui qui a une fenêtre visible est préféré.
 
     Args:
         process_name: Nom du processus (ex: "javaw.exe").
@@ -20,10 +25,37 @@ def get_process_id_by_name(process_name: str) -> int:
     Returns:
         PID du processus ou None si non trouvé.
     """
-    for proc in psutil.process_iter(['pid', 'name']):
-        if proc.info['name'] and proc.info['name'].lower() == process_name.lower():
-            return proc.info['pid']
-    return None
+    if not process_name:
+        return None
+
+    pids = [
+        proc.info['pid'] for proc in psutil.process_iter(['pid', 'name'])
+        if proc.info['name'] and proc.info['name'].lower() == process_name.lower()
+    ]
+    if len(pids) > 1:
+        for pid in pids:
+            if get_hwnds_for_pid(pid):
+                return pid
+    return pids[0] if pids else None
+
+
+def is_process_running(pid: Optional[int], process_name: str) -> bool:
+    """
+    Vérifie si un processus tourne toujours sous le même nom.
+
+    Args:
+        pid: PID du processus.
+        process_name: Nom attendu (Windows réutilise les PID).
+
+    Returns:
+        True si le processus est toujours là, False sinon.
+    """
+    if not pid:
+        return False
+    try:
+        return psutil.Process(pid).name().lower() == process_name.lower()
+    except psutil.Error:
+        return False
 
 
 def is_application_in_foreground(pid: int) -> bool:

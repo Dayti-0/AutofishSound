@@ -2,13 +2,17 @@
 AutoFish Minecraft - Gestionnaire de clavier.
 """
 
+import time
 import logging
-from typing import Callable, TYPE_CHECKING
+from typing import Callable, Dict, TYPE_CHECKING
 
 from pynput import keyboard
 
 if TYPE_CHECKING:
     from .app_state import AppState
+
+# Windows repete une touche maintenue apres 1 s au plus
+KEY_REPEAT_SECONDS = 1.2
 
 
 class KeyboardHandler:
@@ -53,10 +57,22 @@ class KeyboardHandler:
         self.on_test_click = on_test_click
         self.on_state_change = on_state_change
         self._listener = None
+        self._last_presses: Dict = {}
+
+        # Touches de controle globales
+        self._shortcuts = {
+            keyboard.Key.f8: self.on_toggle_pause,
+            keyboard.Key.f9: self.on_toggle_disable,
+            keyboard.Key.f10: lambda: self.on_temp_pause(15),
+            keyboard.Key.f11: self.on_test_click,
+        }
 
     def start(self):
         """Demarre le listener clavier."""
-        self._listener = keyboard.Listener(on_press=self._on_key_press)
+        self._listener = keyboard.Listener(
+            on_press=self._on_key_press,
+            on_release=self._on_key_release
+        )
         self._listener.start()
 
     def stop(self):
@@ -67,22 +83,27 @@ class KeyboardHandler:
     def _on_key_press(self, key):
         """Gere les appuis de touches."""
         try:
-            # Touches de controle globales
-            if key == keyboard.Key.f8:
-                self.on_toggle_pause()
-            elif key == keyboard.Key.f9:
-                self.on_toggle_disable()
-            elif key == keyboard.Key.f10:
-                self.on_temp_pause(15)
-            elif key == keyboard.Key.f11:
-                self.on_test_click()
+            if key in self._shortcuts:
+                if not self._is_key_repeat(key):
+                    self._shortcuts[key]()
 
             # Auto-pause pour inventaire/chat (seulement si fenetre au premier plan)
             elif self.state.is_app_in_foreground:
                 self._handle_game_keys(key)
 
-        except Exception:
-            pass
+        except Exception as e:
+            logging.error(f"Erreur raccourci clavier: {e}")
+
+    def _on_key_release(self, key):
+        """Gere les relachements de touches."""
+        self._last_presses.pop(key, None)
+
+    def _is_key_repeat(self, key) -> bool:
+        """Verifie si l'appui vient d'une touche restee enfoncee."""
+        now = time.monotonic()
+        previous = self._last_presses.get(key)
+        self._last_presses[key] = now
+        return previous is not None and now - previous < KEY_REPEAT_SECONDS
 
     def _handle_game_keys(self, key):
         """Gere les touches liees au jeu."""
@@ -131,6 +152,7 @@ class KeyboardHandler:
         """Bascule l'etat de l'inventaire."""
         if self.state.is_inventory_open:
             self.state.is_inventory_open = False
+            self.state.reset_inactivity()
             logging.info("Inventaire ferme - Auto-pause desactivee")
         else:
             self.state.is_inventory_open = True
@@ -148,6 +170,7 @@ class KeyboardHandler:
         if self.state.is_inventory_open or self.state.is_chat_open:
             self.state.is_inventory_open = False
             self.state.is_chat_open = False
+            self.state.reset_inactivity()
             logging.info("Inventaire/Chat ferme (Escape) - Auto-pause desactivee")
             self.on_state_change()
 
@@ -155,5 +178,6 @@ class KeyboardHandler:
         """Ferme le chat."""
         if self.state.is_chat_open:
             self.state.is_chat_open = False
+            self.state.reset_inactivity()
             logging.info("Chat ferme (Enter) - Auto-pause desactivee")
             self.on_state_change()

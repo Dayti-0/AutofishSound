@@ -5,7 +5,7 @@ Contient les widgets graphiques réutilisables.
 
 import tkinter as tk
 import collections
-from typing import Optional
+from typing import Iterable, Optional
 
 
 class VolumeGraphBar(tk.Canvas):
@@ -55,6 +55,8 @@ class VolumeGraphBar(tk.Canvas):
         self.grid_color = '#f0f0f0'
 
         self.draw()
+        # Rattrape la courbe quand la fenêtre ou l'onglet réapparaît
+        self.bind("<Map>", lambda e: self._update_curve())
 
     def add_value(self, value: float) -> None:
         """
@@ -63,8 +65,19 @@ class VolumeGraphBar(tk.Canvas):
         Args:
             value: Valeur de volume (0-10).
         """
-        self.history.append(value)
-        self.draw()
+        self.add_values([value])
+
+    def add_values(self, values: Iterable[float]) -> None:
+        """
+        Ajoute plusieurs valeurs à l'historique et redessine une seule fois.
+
+        Args:
+            values: Valeurs de volume (0-10), de la plus ancienne à la plus récente.
+        """
+        self.history.extend(values)
+        # Fenêtre réduite: rien à dessiner
+        if self.winfo_viewable():
+            self._update_curve()
 
     def set_threshold(self, threshold: float) -> None:
         """
@@ -74,7 +87,7 @@ class VolumeGraphBar(tk.Canvas):
             threshold: Nouvelle valeur de seuil (0-10).
         """
         self.threshold_value = threshold
-        self.draw()
+        self._update_threshold()
 
     def draw(self) -> None:
         """Dessine le graphique complet."""
@@ -84,10 +97,28 @@ class VolumeGraphBar(tk.Canvas):
         self._draw_grid()
 
         # Ligne de seuil
-        self._draw_threshold()
+        self._threshold_line = self.create_line(
+            0, 0, 0, 0,
+            fill=self.threshold_color,
+            width=2,
+            dash=(5, 2)
+        )
+        self._update_threshold()
 
-        # Courbe de volume
-        self._draw_volume_curve()
+        # Courbe principale et zone de remplissage sous la courbe
+        self._curve_line = self.create_line(
+            0, 0, 0, 0,
+            fill=self.line_color,
+            width=2,
+            smooth=True
+        )
+        self._curve_fill = self.create_polygon(
+            0, 0, 0, 0,
+            fill=self.fill_color,
+            stipple='gray50',
+            outline=''
+        )
+        self._update_curve()
 
     def _draw_grid(self) -> None:
         """Dessine la grille de fond."""
@@ -100,49 +131,21 @@ class VolumeGraphBar(tk.Canvas):
                 width=1
             )
 
-    def _draw_threshold(self) -> None:
-        """Dessine la ligne de seuil."""
+    def _update_threshold(self) -> None:
+        """Déplace la ligne de seuil."""
         threshold_y = self._height - (self.threshold_value * self._height / 10)
-        self.create_line(
-            0, threshold_y, self._width, threshold_y,
-            fill=self.threshold_color,
-            width=2,
-            dash=(5, 2)
-        )
+        self.coords(self._threshold_line, 0, threshold_y, self._width, threshold_y)
 
-    def _draw_volume_curve(self) -> None:
-        """Dessine la courbe de volume."""
-        if len(self.history) < 2:
-            return
-
-        # Calculer les points
+    def _update_curve(self) -> None:
+        """Déplace la courbe de volume (sans recréer les éléments du dessin)."""
         points = []
         point_spacing = self._width / (self._history_size - 1)
 
         for i, value in enumerate(self.history):
-            x = i * point_spacing
-            y = self._height - (value * self._height / 10)
-            points.extend([x, y])
+            points.extend([i * point_spacing, self._height - (value * self._height / 10)])
 
-        if len(points) < 4:
-            return
-
-        # Courbe principale
-        self.create_line(
-            points,
-            fill=self.line_color,
-            width=2,
-            smooth=True
-        )
-
-        # Zone de remplissage sous la courbe
-        fill_points = [0, self._height] + points + [self._width, self._height]
-        self.create_polygon(
-            fill_points,
-            fill=self.fill_color,
-            stipple='gray50',
-            outline=''
-        )
+        self.coords(self._curve_line, *points)
+        self.coords(self._curve_fill, 0, self._height, *points, self._width, self._height)
 
     def clear(self) -> None:
         """Efface l'historique."""
@@ -187,6 +190,7 @@ class PixelIndicator(tk.Toplevel):
         'active': 'green',
         'paused': 'red',
         'temp_pause': 'orange',
+        'auto_pause': '#FFD700',  # Or/Jaune pour inventaire ou chat ouvert
         'disabled': 'grey'
     }
 
@@ -233,7 +237,7 @@ class PixelIndicator(tk.Toplevel):
         Change le statut et la couleur de l'indicateur.
 
         Args:
-            status: Un de 'active', 'paused', 'temp_pause', 'disabled'.
+            status: Un de 'active', 'paused', 'temp_pause', 'auto_pause', 'disabled'.
         """
         if status in self.COLORS:
             self._current_status = status
@@ -300,7 +304,10 @@ class TransparentLabel(tk.Toplevel):
         self.geometry(f"+{position[0]}+{position[1]}")
 
         # Couleur inutilisée pour la transparence du fond de fenêtre
-        self.attributes('-transparentcolor', '#010101')
+        try:
+            self.attributes('-transparentcolor', '#010101')
+        except tk.TclError:
+            pass  # Option propre à Windows
         self.configure(bg='#010101')
 
         # Créer le label avec fond gris foncé semi-transparent

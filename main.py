@@ -7,8 +7,9 @@ import time
 import random
 import logging
 import threading
+import collections
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
 # Configuration du logging
 logging.basicConfig(
@@ -18,7 +19,6 @@ logging.basicConfig(
 
 # Imports des modules locaux
 from src import (
-    load_config,
     save_config,
     get_running_applications,
     get_process_id_by_name,
@@ -34,6 +34,14 @@ from src.monitoring import VolumeMonitor, InactivityMonitor, TempPauseMonitor
 from src.keyboard_handler import KeyboardHandler
 from src.overlay_manager import OverlayManager
 from src.ui_builder import UIBuilder
+from src.ui_dispatcher import UiDispatcher
+
+# Rythme des mises a jour de l'interface, en millisecondes
+VOLUME_REFRESH_MS = 80
+CALIBRATION_REFRESH_MS = 200
+STATS_REFRESH_MS = 5000
+SAVE_DELAY_MS = 500
+AUTO_SAVE_MS = 30000
 
 
 class AutoFishApp(tk.Tk):
@@ -47,6 +55,7 @@ class AutoFishApp(tk.Tk):
     - KeyboardHandler: Raccourcis clavier
     - OverlayManager: Fenetres overlay
     - UIBuilder: Interface utilisateur
+    - UiDispatcher: Passage des autres threads vers l'interface
     """
 
     def __init__(self):
@@ -70,6 +79,14 @@ class AutoFishApp(tk.Tk):
         """Initialise tous les composants."""
         # Etat de l'application
         self.state = AppState()
+
+        # Demandes des autres threads a l'interface
+        self.dispatcher = UiDispatcher(self)
+        self._pending_levels = collections.deque(maxlen=50)
+
+        # Sauvegarde
+        self._save_job = None
+        self._last_saved = None
 
         # Profil humain
         self._init_human_profile()
@@ -101,7 +118,7 @@ class AutoFishApp(tk.Tk):
             on_toggle_disable=self.toggle_disable,
             on_temp_pause=self.start_temp_pause,
             on_test_click=self.test_click,
-            on_state_change=self._update_indicator
+            on_state_change=self._request_indicator_update
         )
         self.keyboard_handler.start()
 
@@ -121,7 +138,7 @@ class AutoFishApp(tk.Tk):
 
         self.temp_pause_monitor = TempPauseMonitor(
             state=self.state,
-            on_pause_end=self._update_indicator
+            on_pause_end=self._request_indicator_update
         )
 
     def _init_human_profile(self):
@@ -147,7 +164,7 @@ class AutoFishApp(tk.Tk):
             'set_preset': self.set_preset_profile,
             'toggle_boost': self.toggle_boost,
             'reset_counter': self.reset_counter,
-            'save_config': self.save_current_config,
+            'update_display': self._on_display_change,
         }
 
         self.ui = UIBuilder(self, self.state, callbacks)
@@ -167,12 +184,10 @@ class AutoFishApp(tk.Tk):
 
     def _start_monitors(self):
         """Demarre tous les threads de monitoring."""
+        self.dispatcher.start()
         self.volume_monitor.start()
         self.inactivity_monitor.start()
         self.temp_pause_monitor.start()
-
-        # Thread de sauvegarde auto
-        threading.Thread(target=self._auto_save_loop, daemon=True).start()
 
     def _setup_closing(self):
         """Configure la gestion de la fermeture."""
@@ -181,18 +196,23 @@ class AutoFishApp(tk.Tk):
     # === Callbacks ===
 
     def _on_click_performed(self, display_line: str):
-        """Callback appele apres chaque clic."""
+        """Callback appele apres chaque clic (thread des clics)."""
+        self.dispatcher.post(self._show_click, display_line)
+
+    def _show_click(self, display_line: str):
+        """Affiche le dernier clic."""
         self.overlay.update_delay_text(display_line)
-        self.save_current_config()
+        self._schedule_save()
 
     def _on_volume_update(self, level: float):
-        """Callback pour mise a jour du volume."""
-        self.ui.update_volume_display(level)
+        """Callback pour mise a jour du volume (thread du moniteur)."""
+        self._pending_levels.append(level)
 
     def _on_threshold_change(self, value):
         """Callback pour changement de seuil."""
         self.state.detection.threshold = float(value)
         self.ui.update_threshold_display(self.state.detection.threshold)
+        self._schedule_save()
 
     def _on_delays_change(self, value):
         """Callback pour changement de delais."""
@@ -206,6 +226,7 @@ class AutoFishApp(tk.Tk):
         self.state.detection.min_delay = min_delay
         self.state.detection.max_delay = max_delay
         self.ui.update_delay_display(min_delay, max_delay)
+        self._schedule_save()
 
     def _on_inactivity_change(self, value):
         """Callback pour changement d'inactivite."""
@@ -213,11 +234,25 @@ class AutoFishApp(tk.Tk):
         self.state.inactivity.base_delay = base
         self.state.inactivity.current_delay = random.uniform(base - 2, base + 2)
         self.ui.update_inactivity_display(base)
-        self.save_current_config()
+        self._schedule_save()
+
+    def _on_display_change(self):
+        """Callback pour changement des options d'affichage."""
+        self.overlay.update_text_color()
+        self._schedule_save()
 
     def _update_indicator(self):
         """Met a jour l'indicateur d'etat."""
         self.overlay.update_indicator_color()
+
+    def _request_indicator_update(self):
+        """Demande la mise a jour de l'indicateur depuis un autre thread."""
+        self.dispatcher.post(self._update_indicator)
+
+    def _on_state_changed(self):
+        """Affiche et sauvegarde un nouvel etat."""
+        self._update_indicator()
+        self._schedule_save()
 
     # === Actions utilisateur ===
 
@@ -233,39 +268,41 @@ class AutoFishApp(tk.Tk):
         if not app_name:
             return
 
-        self.state.app_pid = get_process_id_by_name(app_name)
-        if self.state.app_pid:
-            self.state.selected_app = app_name
-            self.save_current_config()
-            logging.info(f"Application selectionnee: {app_name} (PID: {self.state.app_pid})")
+        pid = get_process_id_by_name(app_name)
+        if not pid:
+            logging.warning(f"Application {app_name} introuvable")
+            return
+
+        self.state.selected_app = app_name
+        self.state.app_pid = pid
+        self._schedule_save()
+        logging.info(f"Application selectionnee: {app_name} (PID: {pid})")
 
     def toggle_pause(self):
         """Bascule l'etat de pause."""
         self.state.is_paused = not self.state.is_paused
         self.state.reset_inactivity()
-        self.save_current_config()
-        self._update_indicator()
+        self.dispatcher.post(self._on_state_changed)
         logging.info(f"Etat: {'En pause' if self.state.is_paused else 'Actif'}")
 
     def toggle_disable(self):
         """Bascule l'etat completement desactive."""
         self.state.is_completely_disabled = not self.state.is_completely_disabled
-        self.save_current_config()
-        self._update_indicator()
+        self.state.reset_inactivity()
+        self.dispatcher.post(self._on_state_changed)
         logging.info(f"Etat: {'Desactive' if self.state.is_completely_disabled else 'Active'}")
 
     def start_temp_pause(self, seconds: int):
         """Demarre une pause temporaire."""
-        self.state.temp_pause_remaining = seconds
-        self.state.temp_pause_start = time.time()
-        self._update_indicator()
+        self.state.start_temp_pause(seconds)
+        self._request_indicator_update()
         logging.info(f"Pause temporaire de {seconds} secondes")
 
     def toggle_boost(self):
         """Active/desactive le mode boost."""
         self.state.is_boost_mode = not self.state.is_boost_mode
         self.ui.update_boost_button(self.state.is_boost_mode)
-        self.save_current_config()
+        self._schedule_save()
         logging.info(f"Mode Boost: {self.state.is_boost_mode}")
 
     def reset_counter(self):
@@ -273,13 +310,13 @@ class AutoFishApp(tk.Tk):
         if messagebox.askyesno("Reset", "Reinitialiser le compteur ?"):
             self.state.click_counter = 0
             self.state.click_timestamps.clear()
-            self.save_current_config()
+            self._schedule_save()
             logging.info("Compteur reinitialise")
 
     def test_click(self):
         """Effectue un clic de test."""
         threading.Thread(
-            target=self.click_handler.perform_single_right_click,
+            target=self.click_handler.perform_test_click,
             daemon=True
         ).start()
 
@@ -287,11 +324,7 @@ class AutoFishApp(tk.Tk):
 
     def generate_new_profile(self):
         """Genere un nouveau profil aleatoire."""
-        self.human_profile = HumanProfile.generate_random("Random")
-        self.randomizer = HumanLikeRandomizer(self.human_profile)
-        self.click_handler.randomizer = self.randomizer
-        self._update_profile_display()
-        self.save_current_config()
+        self._apply_profile(HumanProfile.generate_random("Random"))
 
     def set_preset_profile(self, preset: str):
         """Applique un profil predefini."""
@@ -302,11 +335,15 @@ class AutoFishApp(tk.Tk):
         }
 
         if preset in profiles:
-            self.human_profile = profiles[preset]
-            self.randomizer = HumanLikeRandomizer(self.human_profile)
-            self.click_handler.randomizer = self.randomizer
-            self._update_profile_display()
-            self.save_current_config()
+            self._apply_profile(profiles[preset])
+
+    def _apply_profile(self, profile: HumanProfile):
+        """Utilise un profil pour les prochains clics."""
+        self.human_profile = profile
+        self.randomizer = HumanLikeRandomizer(profile)
+        self.click_handler.randomizer = self.randomizer
+        self._update_profile_display()
+        self._schedule_save()
 
     def _update_profile_display(self):
         """Met a jour l'affichage du profil."""
@@ -343,6 +380,13 @@ class AutoFishApp(tk.Tk):
         )
 
         self.ui.calibration_button.config(state='disabled')
+        self._poll_calibration()
+
+    def _poll_calibration(self):
+        """Fait avancer la calibration, meme si aucun son n'arrive."""
+        self.auto_calibrator.update()
+        if self.auto_calibrator.is_calibrating:
+            self.after(CALIBRATION_REFRESH_MS, self._poll_calibration)
 
     def _show_calibration_window(self):
         """Affiche la fenetre de calibration."""
@@ -352,6 +396,7 @@ class AutoFishApp(tk.Tk):
         self.calibration_window.configure(bg='#f0f0f0')
         self.calibration_window.resizable(False, False)
         self.calibration_window.attributes("-topmost", True)
+        self.calibration_window.protocol("WM_DELETE_WINDOW", self._cancel_calibration)
 
         tk.Label(
             self.calibration_window, text="AUTO-CALIBRATION",
@@ -365,7 +410,6 @@ class AutoFishApp(tk.Tk):
             font=('Arial', 10), bg='#f0f0f0'
         ).pack(pady=5)
 
-        from tkinter import ttk
         self.calibration_progress_var = tk.IntVar(value=0)
         ttk.Progressbar(
             self.calibration_window,
@@ -409,7 +453,7 @@ class AutoFishApp(tk.Tk):
             self.state.detection.threshold = optimal_threshold
             self.ui.threshold_scale.set(optimal_threshold)
             self.ui.update_threshold_display(optimal_threshold)
-            self.save_current_config()
+            self._schedule_save()
 
             messagebox.showinfo(
                 "Calibration Reussie",
@@ -424,6 +468,18 @@ class AutoFishApp(tk.Tk):
     def _start_periodic_updates(self):
         """Demarre les mises a jour periodiques."""
         self._update_stats_display()
+        self._refresh_volume()
+        self.after(AUTO_SAVE_MS, self._auto_save)
+
+    def _refresh_volume(self):
+        """Affiche les niveaux de volume recus depuis le dernier passage."""
+        levels = []
+        while self._pending_levels:
+            levels.append(self._pending_levels.popleft())
+        if levels:
+            self.ui.update_volume_display(levels)
+
+        self.after(VOLUME_REFRESH_MS, self._refresh_volume)
 
     def _update_stats_display(self):
         """Met a jour l'affichage des statistiques."""
@@ -431,9 +487,7 @@ class AutoFishApp(tk.Tk):
         hours = int(runtime // 3600)
         minutes = int((runtime % 3600) // 60)
 
-        recent_clicks = [t for t in self.state.click_timestamps if time.time() - t < 60]
-        cpm = len(recent_clicks)
-
+        cpm = self.state.get_clicks_per_minute()
         session_stats = self.stats_manager.get_session_stats()
 
         text = f"""========================================
@@ -453,21 +507,27 @@ Total historique: {session_stats['clicks']} clics"""
         self.ui.stats_text.delete(1.0, tk.END)
         self.ui.stats_text.insert(1.0, text)
 
-        self.after(5000, self._update_stats_display)
+        self.after(STATS_REFRESH_MS, self._update_stats_display)
 
     # === Sauvegarde ===
 
     def save_current_config(self):
-        """Sauvegarde la configuration actuelle."""
+        """Sauvegarde la configuration actuelle si elle a change."""
+        self._save_job = None
         config = self.state.to_config_dict()
         config["human_profile"] = self.human_profile.to_dict()
-        save_config(config)
+        if config != self._last_saved and save_config(config):
+            self._last_saved = config
 
-    def _auto_save_loop(self):
-        """Boucle de sauvegarde automatique."""
-        while self.state.is_running:
-            time.sleep(30)
-            self.save_current_config()
+    def _schedule_save(self):
+        """Regroupe les sauvegardes demandees coup sur coup (curseurs)."""
+        if self._save_job is None:
+            self._save_job = self.after(SAVE_DELAY_MS, self.save_current_config)
+
+    def _auto_save(self):
+        """Sauvegarde automatique."""
+        self.save_current_config()
+        self.after(AUTO_SAVE_MS, self._auto_save)
 
     # === Fermeture ===
 
@@ -477,9 +537,8 @@ Total historique: {session_stats['clicks']} clics"""
         self.state.is_running = False
 
         self.keyboard_handler.stop()
+        self.dispatcher.stop()
         self.overlay.destroy()
-
-        time.sleep(0.5)
         self.destroy()
         logging.info("Application fermee")
 

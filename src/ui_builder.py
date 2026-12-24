@@ -4,7 +4,7 @@ AutoFish Minecraft - Constructeur d'interface utilisateur.
 
 import tkinter as tk
 from tkinter import ttk
-from typing import Callable, Dict, Any, TYPE_CHECKING
+from typing import Callable, Dict, List, TYPE_CHECKING
 
 from .ui_components import VolumeGraphBar, get_color_list
 
@@ -358,17 +358,16 @@ class UIBuilder:
         self.state.display.show_rate = self.show_rate.get()
         self.state.display.text_color = self.text_color_var.get()
 
-        if 'save_config' in self.callbacks:
-            self.callbacks['save_config']()
+        self.callbacks['update_display']()
 
     def update_apps_list(self, apps: list):
         """Met a jour la liste des applications."""
         self.app_combo['values'] = apps
 
-    def update_volume_display(self, level: float):
-        """Met a jour l'affichage du niveau de volume."""
-        self.current_level_var.set(f"Niveau: {level:.1f}")
-        self.volume_graph.add_value(level)
+    def update_volume_display(self, levels: List[float]):
+        """Met a jour l'affichage du volume avec les derniers niveaux lus."""
+        self.current_level_var.set(f"Niveau: {levels[-1]:.1f}")
+        self.volume_graph.add_values(levels)
 
     def update_threshold_display(self, value: float):
         """Met a jour l'affichage du seuil."""

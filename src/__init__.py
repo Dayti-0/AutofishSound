@@ -4,6 +4,7 @@ AutoFish Minecraft - Modules.
 
 from .config_manager import load_config, save_config
 from .audio_processing import (
+    AppVolumeMeter,
     get_running_applications,
     get_app_volume,
     volume_to_db,
@@ -32,12 +33,14 @@ from .monitoring import VolumeMonitor, InactivityMonitor, TempPauseMonitor
 from .keyboard_handler import KeyboardHandler
 from .overlay_manager import OverlayManager
 from .ui_builder import UIBuilder
+from .ui_dispatcher import UiDispatcher
 
 __all__ = [
     # config_manager
     'load_config',
     'save_config',
     # audio_processing
+    'AppVolumeMeter',
     'get_running_applications',
     'get_app_volume',
     'volume_to_db',
@@ -76,4 +79,6 @@ __all__ = [
     'OverlayManager',
     # ui_builder
     'UIBuilder',
+    # ui_dispatcher
+    'UiDispatcher',
 ]

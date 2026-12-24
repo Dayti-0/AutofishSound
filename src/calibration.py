@@ -5,6 +5,7 @@ Gère la détection automatique du seuil optimal pour la pêche.
 
 import time
 import logging
+import threading
 import numpy as np
 from typing import Callable, Optional, List
 
@@ -16,6 +17,9 @@ class AutoCalibrator:
     Collecte des échantillons audio pendant une période définie
     et calcule le seuil optimal basé sur les pics détectés.
     """
+
+    # Échantillons calmes entre deux poissons (environ une demi-seconde)
+    PEAK_GAP_SAMPLES = 10
 
     def __init__(self, duration: int = 30):
         """
@@ -31,6 +35,8 @@ class AutoCalibrator:
         self.callback: Optional[Callable] = None
         self.progress_callback: Optional[Callable] = None
         self.start_time: float = 0
+        self._samples_since_peak: int = self.PEAK_GAP_SAMPLES
+        self._finish_lock = threading.Lock()
 
     def start_calibration(
         self,
@@ -46,10 +52,12 @@ class AutoCalibrator:
         """
         self.calibration_data = []
         self.peak_values = []
-        self.is_calibrating = True
+        self._samples_since_peak = self.PEAK_GAP_SAMPLES
         self.callback = callback
         self.progress_callback = progress_callback
         self.start_time = time.time()
+        # En dernier: le moniteur de volume commence dès que ce drapeau est levé
+        self.is_calibrating = True
 
         logging.info(
             f"Calibration démarrée - Pêchez normalement pendant "
@@ -69,27 +77,46 @@ class AutoCalibrator:
 
         self.calibration_data.append(volume_level)
 
-        # Marquer les pics (quand un poisson mord)
+        # Marquer les pics (quand un poisson mord): un son dure plusieurs
+        # échantillons, seul son niveau le plus haut est retenu
         if is_peak:
-            self.peak_values.append(volume_level)
-            logging.info(f"Pic détecté pendant calibration: {volume_level:.1f}")
+            if self._samples_since_peak < self.PEAK_GAP_SAMPLES:
+                self.peak_values[-1] = max(self.peak_values[-1], volume_level)
+            else:
+                self.peak_values.append(volume_level)
+                logging.info(f"Pic détecté pendant calibration: {volume_level:.1f}")
+            self._samples_since_peak = 0
+        else:
+            self._samples_since_peak += 1
 
-        # Mise à jour du progrès
-        elapsed = time.time() - self.start_time
-        progress = min(100, int((elapsed / self.calibration_duration) * 100))
+    def update(self) -> None:
+        """
+        Met à jour la progression et termine la calibration à la fin du temps.
 
+        À appeler régulièrement depuis l'interface: la calibration finit ainsi
+        à l'heure même si aucun son n'arrive.
+        """
+        if not self.is_calibrating:
+            return
+
+        progress, remaining = self.get_progress()
         if self.progress_callback:
-            remaining = max(0, self.calibration_duration - elapsed)
             self.progress_callback(progress, remaining)
 
         # Vérifier si la calibration est terminée
-        if elapsed > self.calibration_duration:
+        if remaining <= 0:
             self.finish_calibration()
 
     def finish_calibration(self) -> None:
         """Termine la calibration et calcule le seuil optimal."""
-        if not self.calibration_data:
+        with self._finish_lock:
+            if not self.is_calibrating:
+                return
             self.is_calibrating = False
+
+        # Aucun son reçu: rien à calculer
+        if not self.calibration_data or max(self.calibration_data) <= 0:
+            logging.info("Calibration sans aucun son")
             if self.callback:
                 self.callback(None)
             return
@@ -125,9 +152,8 @@ class AutoCalibrator:
         threshold = round(threshold, 1)
 
         # Limiter entre 4 et 9
-        threshold = max(4.0, min(9.0, threshold))
+        threshold = float(max(4.0, min(9.0, threshold)))
 
-        self.is_calibrating = False
         logging.info(f"Calibration terminée - Seuil optimal: {threshold}")
 
         if self.callback:

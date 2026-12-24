@@ -37,6 +37,16 @@ jobs:
         python -m py_compile main.py
         python -m compileall src/
 
+    - name: Check real Windows modules
+      run: |
+        python -c "import main"
+        python -c "from src.audio_processing import init_audio_thread, get_running_applications as f; init_audio_thread(); print(f())"
+
+    - name: Run tests
+      run: |
+        pip install pytest
+        python -m pytest -q
+
     - name: Install code quality tools
       run: |
         pip install flake8 pylint

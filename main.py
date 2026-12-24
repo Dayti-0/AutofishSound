@@ -39,6 +39,7 @@ from src.ui_dispatcher import UiDispatcher
 # Rythme des mises a jour de l'interface, en millisecondes
 VOLUME_REFRESH_MS = 80
 CALIBRATION_REFRESH_MS = 200
+STATUS_REFRESH_MS = 500
 STATS_REFRESH_MS = 5000
 SAVE_DELAY_MS = 500
 AUTO_SAVE_MS = 30000
@@ -71,7 +72,6 @@ class AutoFishApp(tk.Tk):
     def _setup_window(self):
         """Configure la fenetre principale."""
         self.title("AutoFish Minecraft")
-        self.geometry("480x600")
         self.configure(bg='#f0f0f0')
         self.resizable(False, False)
 
@@ -182,6 +182,10 @@ class AutoFishApp(tk.Tk):
         # Demarrer les mises a jour periodiques
         self._start_periodic_updates()
 
+        # Taille selon le contenu: Windows agrandit les textes (125 %, 150 %...)
+        self.update_idletasks()
+        self.geometry(f"{max(480, self.winfo_reqwidth())}x{max(600, self.winfo_reqheight())}")
+
     def _start_monitors(self):
         """Demarre tous les threads de monitoring."""
         self.dispatcher.start()
@@ -244,6 +248,7 @@ class AutoFishApp(tk.Tk):
     def _update_indicator(self):
         """Met a jour l'indicateur d'etat."""
         self.overlay.update_indicator_color()
+        self.ui.update_status()
 
     def _request_indicator_update(self):
         """Demande la mise a jour de l'indicateur depuis un autre thread."""
@@ -275,6 +280,7 @@ class AutoFishApp(tk.Tk):
 
         self.state.selected_app = app_name
         self.state.app_pid = pid
+        self.ui.update_status()
         self._schedule_save()
         logging.info(f"Application selectionnee: {app_name} (PID: {pid})")
 
@@ -468,8 +474,14 @@ class AutoFishApp(tk.Tk):
     def _start_periodic_updates(self):
         """Demarre les mises a jour periodiques."""
         self._update_stats_display()
+        self._refresh_status()
         self._refresh_volume()
         self.after(AUTO_SAVE_MS, self._auto_save)
+
+    def _refresh_status(self):
+        """Suit l'etat (compte a rebours, jeu lance ou ferme)."""
+        self._update_indicator()
+        self.after(STATUS_REFRESH_MS, self._refresh_status)
 
     def _refresh_volume(self):
         """Affiche les niveaux de volume recus depuis le dernier passage."""
@@ -490,11 +502,7 @@ class AutoFishApp(tk.Tk):
         cpm = self.state.get_clicks_per_minute()
         session_stats = self.stats_manager.get_session_stats()
 
-        text = f"""========================================
-         STATISTIQUES AVANCEES
-========================================
-
-Poissons peches: {self.state.click_counter}
+        text = f"""Poissons peches: {self.state.click_counter}
 Temps session: {hours}h{minutes:02d}
 Taux actuel: {cpm} /min
 Taux succes: {session_stats['success_rate']:.1f}%
@@ -504,9 +512,7 @@ Pattern favori: {session_stats['most_used_pattern']}
 Reaction moy: {session_stats['avg_reaction']:.3f}s
 Total historique: {session_stats['clicks']} clics"""
 
-        self.ui.stats_text.delete(1.0, tk.END)
-        self.ui.stats_text.insert(1.0, text)
-
+        self.ui.update_stats(text)
         self.after(STATS_REFRESH_MS, self._update_stats_display)
 
     # === Sauvegarde ===

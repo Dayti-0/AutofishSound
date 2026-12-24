@@ -14,9 +14,19 @@ from src import config_manager
 
 
 @pytest.fixture
-def app(audio, windows):
+def app(audio, windows, monkeypatch, request):
     """Application ouverte, reliee a un faux jeu silencieux."""
     import main
+
+    # Textes agrandis par Windows (1.5 = 150 %)
+    agrandissement = getattr(request, 'param', 1.0)
+    original = tk.Tk.__init__
+
+    def agrandir(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.tk.call('tk', 'scaling', self.tk.call('tk', 'scaling') * agrandissement)
+
+    monkeypatch.setattr(tk.Tk, '__init__', agrandir)
 
     try:
         tk.Tk().destroy()
@@ -93,3 +103,34 @@ def test_fermeture_rapide_et_sauvegarde(app):
     app.on_closing()
     assert time.time() - start < 1
     assert config_manager.load_config()['threshold'] == 5.5
+
+
+@pytest.mark.parametrize('app', [1.0, 1.5], indirect=True)
+def test_tous_les_textes_tiennent_dans_la_fenetre(app):
+    app.update()
+
+    def controler(widget):
+        for child in widget.winfo_children():
+            if child.winfo_toplevel() is app and child.winfo_viewable():
+                assert child.winfo_reqwidth() <= child.winfo_width() + 1, child
+                assert child.winfo_reqheight() <= child.winfo_height() + 1, child
+                controler(child)
+
+    notebook = next(w for w in app.winfo_children() if w.winfo_class() == 'TNotebook')
+    for tab in notebook.tabs():
+        notebook.select(tab)
+        app.update()
+        controler(app)
+
+
+def test_etat_en_bas_de_la_fenetre(app):
+    def etat():
+        app._update_indicator()
+        return app.ui.status_label['text'], app.ui.target_label['text']
+
+    nom = app.state.selected_app
+    assert etat() == ('ACTIF', nom)
+    app.start_temp_pause(15)
+    assert etat() == ('PAUSE 15 s', nom)
+    app.state.app_pid = None
+    assert etat()[1] == f"{nom} pas lance"

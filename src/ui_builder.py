@@ -2,6 +2,7 @@
 AutoFish Minecraft - Constructeur d'interface utilisateur.
 """
 
+import math
 import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Dict, List, TYPE_CHECKING
@@ -10,6 +11,22 @@ from .ui_components import VolumeGraphBar, get_color_list
 
 if TYPE_CHECKING:
     from .app_state import AppState
+
+# Etat affiche en bas de la fenetre (couleurs lisibles sur fond gris)
+STATUS_TEXTS = {
+    'active': "ACTIF",
+    'paused': "EN PAUSE (F8)",
+    'temp_pause': "PAUSE",
+    'auto_pause': "AUTO-PAUSE (inventaire ou chat)",
+    'disabled': "DESACTIVE (F9)"
+}
+STATUS_COLORS = {
+    'active': '#1B5E20',
+    'paused': '#B71C1C',
+    'temp_pause': '#8A4500',
+    'auto_pause': '#6B5200',
+    'disabled': '#424242'
+}
 
 
 class UIBuilder:
@@ -56,6 +73,8 @@ class UIBuilder:
         self.inactivity_scale = None
         self.inactivity_label = None
         self.stats_text = None
+        self.status_label = None
+        self.target_label = None
         self.profile_label = None
         self.calibration_button = None
         self.boost_button = None
@@ -98,10 +117,11 @@ class UIBuilder:
             width=20, state='readonly'
         )
         self.app_combo.pack(side=tk.LEFT, padx=2)
+        self.app_combo.bind('<<ComboboxSelected>>', lambda e: self.callbacks['select_app']())
 
         tk.Button(
-            app_controls, text="<", command=self.callbacks['refresh_apps'],
-            bg='#4CAF50', fg='white', width=3, height=1
+            app_controls, text="Actualiser", command=self.callbacks['refresh_apps'],
+            bg='#4CAF50', fg='white', width=9, height=1
         ).pack(side=tk.LEFT, padx=1)
 
         tk.Button(
@@ -223,8 +243,9 @@ class UIBuilder:
         stats_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=3)
 
         self.stats_text = tk.Text(
-            stats_frame, height=8, width=50, bg='#ffffff',
-            font=('Consolas', 8), relief=tk.FLAT, borderwidth=1
+            stats_frame, height=10, width=50, bg='#ffffff',
+            font=('Consolas', 8), relief=tk.FLAT, borderwidth=1,
+            state=tk.DISABLED
         )
         self.stats_text.pack(fill=tk.BOTH, expand=True)
 
@@ -271,8 +292,8 @@ class UIBuilder:
         for text, command, color in presets:
             tk.Button(
                 preset_buttons, text=text, command=command,
-                bg=color, fg='white', width=12, height=2, font=('Arial', 9)
-            ).pack(side=tk.LEFT, padx=5)
+                bg=color, fg='white', width=11, height=2, font=('Arial', 9)
+            ).pack(side=tk.LEFT, padx=3)
 
     def _create_options_tab(self, notebook: ttk.Notebook):
         """Cree l'onglet des options."""
@@ -338,6 +359,19 @@ class UIBuilder:
         info_frame = tk.Frame(self.parent, bg='#e0e0e0', height=40)
         info_frame.pack(fill=tk.X, side=tk.BOTTOM)
 
+        status_frame = tk.Frame(info_frame, bg='#e0e0e0')
+        status_frame.pack(fill=tk.X, padx=8, pady=2)
+
+        self.status_label = tk.Label(
+            status_frame, font=('Arial', 9, 'bold'), bg='#e0e0e0'
+        )
+        self.status_label.pack(side=tk.LEFT)
+
+        self.target_label = tk.Label(
+            status_frame, font=('Arial', 9), bg='#e0e0e0'
+        )
+        self.target_label.pack(side=tk.RIGHT)
+
         tk.Label(
             info_frame,
             text="F8: Pause | F9: Off | F10: Pause 15s | F11: Test",
@@ -363,6 +397,30 @@ class UIBuilder:
     def update_apps_list(self, apps: list):
         """Met a jour la liste des applications."""
         self.app_combo['values'] = apps
+
+    def update_status(self):
+        """Met a jour l'etat et l'application suivie, en bas de la fenetre."""
+        status = self.state.get_status()
+        text = STATUS_TEXTS[status]
+        if status == 'temp_pause':
+            text = f"PAUSE {math.ceil(self.state.temp_pause_remaining)} s"
+        self.status_label.config(text=text, fg=STATUS_COLORS[status])
+
+        app_name = self.state.selected_app
+        if not app_name:
+            target = "Choisissez une application"
+        elif self.state.app_pid:
+            target = app_name
+        else:
+            target = f"{app_name} pas lance"
+        self.target_label.config(text=target)
+
+    def update_stats(self, text: str):
+        """Met a jour le texte des statistiques."""
+        self.stats_text.config(state=tk.NORMAL)
+        self.stats_text.delete(1.0, tk.END)
+        self.stats_text.insert(1.0, text)
+        self.stats_text.config(state=tk.DISABLED)
 
     def update_volume_display(self, levels: List[float]):
         """Met a jour l'affichage du volume avec les derniers niveaux lus."""

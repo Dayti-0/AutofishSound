@@ -44,6 +44,9 @@ STATS_REFRESH_MS = 5000
 SAVE_DELAY_MS = 500
 AUTO_SAVE_MS = 30000
 
+# Place gardee pour la barre de titre et la barre des taches, en pixels
+SCREEN_MARGIN = 80
+
 
 class AutoFishApp(tk.Tk):
     """
@@ -184,9 +187,16 @@ class AutoFishApp(tk.Tk):
         # Demarrer les mises a jour periodiques
         self._start_periodic_updates()
 
-        # Taille selon le contenu: Windows agrandit les textes (125 %, 150 %...)
+        self._fit_window()
+
+    def _fit_window(self):
+        """Donne a la fenetre la taille de son contenu, dans la limite de l'ecran."""
+        # Windows agrandit les textes (125 %, 150 %...): la taille ne peut pas etre fixe
         self.update_idletasks()
-        self.geometry(f"{max(480, self.winfo_reqwidth())}x{max(600, self.winfo_reqheight())}")
+        width = max(480, self.winfo_reqwidth())
+        height = max(600, self.winfo_reqheight())
+        height = min(height, self.winfo_screenheight() - SCREEN_MARGIN)
+        self.geometry(f"{width}x{height}")
 
     def _start_monitors(self):
         """Demarre tous les threads de monitoring."""

@@ -83,13 +83,16 @@ class UIBuilder:
 
     def build(self):
         """Construit l'interface complete."""
+        # La barre du bas d'abord: sur un petit ecran, ce sont les statistiques
+        # qui manquent de place, jamais l'etat ni les raccourcis
+        self._create_info_bar()
+
         notebook = ttk.Notebook(self.parent)
         notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
         self._create_main_tab(notebook)
         self._create_profiles_tab(notebook)
         self._create_options_tab(notebook)
-        self._create_info_bar()
 
     def _create_main_tab(self, notebook: ttk.Notebook):
         """Cree l'onglet principal."""

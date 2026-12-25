@@ -108,6 +108,8 @@ def test_fermeture_rapide_et_sauvegarde(app):
 @pytest.mark.parametrize('app', [1.0, 1.5], indirect=True)
 def test_tous_les_textes_tiennent_dans_la_fenetre(app):
     app.update()
+    if app.winfo_reqheight() > app.winfo_height():
+        pytest.skip("Ecran trop petit pour cet agrandissement")
 
     def controler(widget):
         for child in widget.winfo_children():
@@ -121,6 +123,18 @@ def test_tous_les_textes_tiennent_dans_la_fenetre(app):
         notebook.select(tab)
         app.update()
         controler(app)
+
+
+def test_reglages_et_etat_visibles_sur_un_petit_ecran(app, monkeypatch):
+    monkeypatch.setattr(app, 'winfo_screenheight', lambda: app.winfo_reqheight() + 20)
+    app._fit_window()
+    app.update()
+    assert app.winfo_height() < app.winfo_reqheight()
+
+    bottom = app.winfo_rooty() + app.winfo_height()
+    for widget in (app.ui.inactivity_scale, app.ui.status_label, app.ui.target_label):
+        assert widget.winfo_height() >= widget.winfo_reqheight()
+        assert widget.winfo_rooty() + widget.winfo_height() <= bottom
 
 
 def test_etat_en_bas_de_la_fenetre(app):
